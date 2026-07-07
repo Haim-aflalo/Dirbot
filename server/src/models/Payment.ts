@@ -1,52 +1,81 @@
-import { Schema, model, Types } from 'mongoose';
+import { Schema, model, type InferSchemaType, type HydratedDocument } from "mongoose";
+import { PAYMENT_METHODS, PAYMENT_STATUSES } from "../types/domain";
 
-export interface PaymentDoc {
-  buildingId: Types.ObjectId;
-  residentId: Types.ObjectId;
-  amount: number;
-  currency: 'ils';
-  status: 'pending' | 'succeeded' | 'failed' | 'refunded';
-  method: 'stripe' | 'cash' | 'transfer';
-  stripePaymentIntentId?: string;
-  description: string;
-  period?: string;
-  receiptUrl?: string;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-const schema = new Schema<PaymentDoc>(
+const paymentSchema = new Schema(
   {
     buildingId: {
       type: Schema.Types.ObjectId,
-      ref: 'Building',
+      ref: "Building",
       required: true,
-      index: true,
+      index: true
     },
     residentId: {
       type: Schema.Types.ObjectId,
-      ref: 'Resident',
+      ref: "Resident",
       required: true,
-      index: true,
+      index: true
     },
-    amount: { type: Number, required: true, min: 0 },
-    currency: { type: String, default: 'ils' },
+    amount: {
+      type: Number,
+      required: true,
+      min: 0
+    },
     status: {
       type: String,
-      enum: ['pending', 'succeeded', 'failed', 'refunded'],
-      default: 'pending',
+      enum: PAYMENT_STATUSES,
+      required: true,
+      index: true
     },
-    method: {
+    billingMonth: {
       type: String,
-      enum: ['stripe', 'cash', 'transfer'],
-      default: 'stripe',
+      required: true,
+      match: /^\d{4}-\d{2}$/,
+      index: true
     },
-    stripePaymentIntentId: { type: String },
-    description: { type: String, required: true },
-    period: { type: String },
-    receiptUrl: { type: String },
+    description: {
+      type: String,
+      required: true,
+      trim: true
+    },
+    paymentMethod: {
+      type: String,
+      enum: PAYMENT_METHODS,
+      default: "card"
+    },
+    stripePaymentIntentId: {
+      type: String,
+      trim: true,
+      sparse: true
+    },
+    stripeClientSecret: {
+      type: String,
+      trim: true
+    },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      sparse: true
+    },
+    paidAt: {
+      type: Date
+    },
+    failureReason: {
+      type: String,
+      trim: true
+    }
   },
-  { timestamps: true },
+  {
+    timestamps: true
+  }
 );
 
-export default model<PaymentDoc>('Payment', schema);
+paymentSchema.index(
+  { buildingId: 1, residentId: 1, billingMonth: 1 },
+  { unique: true, name: "unique_monthly_payment_per_resident" }
+);
+paymentSchema.index({ stripePaymentIntentId: 1 }, { unique: true, sparse: true });
+paymentSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
+
+export type PaymentDocument = HydratedDocument<InferSchemaType<typeof paymentSchema>>;
+
+export const Payment = model<InferSchemaType<typeof paymentSchema>>("Payment", paymentSchema);

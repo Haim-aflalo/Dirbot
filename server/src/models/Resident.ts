@@ -1,41 +1,66 @@
-import { Schema, model, Types } from 'mongoose';
+import { Schema, model, type InferSchemaType, type HydratedDocument } from "mongoose";
+import { RESIDENT_STATUSES, SUPPORTED_LANGUAGES } from "../types/domain";
 
-export interface ResidentDoc {
-  buildingId: Types.ObjectId;
-  apartmentNumber: string;
-  fullName: string;
-  phone: string;
-  email?: string;
-  locale: 'he' | 'fr' | 'en';
-  isVaadHead: boolean;
-  balance: number;
-  active: boolean;
-  stripeCustomerId?: string;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-const schema = new Schema<ResidentDoc>(
+const residentSchema = new Schema(
   {
+    fullName: {
+      type: String,
+      required: true,
+      trim: true
+    },
+    phone: {
+      type: String,
+      required: true,
+      unique: true,
+      trim: true,
+      index: true
+    },
     buildingId: {
       type: Schema.Types.ObjectId,
-      ref: 'Building',
+      ref: "Building",
       required: true,
-      index: true,
+      index: true
     },
-    apartmentNumber: { type: String, required: true },
-    fullName: { type: String, required: true, trim: true },
-    phone: { type: String, required: true, unique: true },
-    email: { type: String, lowercase: true, trim: true },
-    locale: { type: String, enum: ['he', 'fr', 'en'], default: 'he' },
-    isVaadHead: { type: Boolean, default: false },
-    balance: { type: Number, default: 0 },
-    active: { type: Boolean, default: true },
-    stripeCustomerId: { type: String },
+    apartmentNumber: {
+      type: String,
+      required: true,
+      trim: true
+    },
+    language: {
+      type: String,
+      enum: SUPPORTED_LANGUAGES,
+      required: true,
+      default: process.env.DEFAULT_LOCALE ?? "he"
+    },
+    status: {
+      type: String,
+      enum: RESIDENT_STATUSES,
+      default: "active",
+      index: true
+    },
+    email: {
+      type: String,
+      lowercase: true,
+      trim: true
+    },
+    notes: {
+      type: String,
+      trim: true
+    },
+    stripeCustomerId: {
+      type: String,
+      trim: true,
+      sparse: true
+    }
   },
-  { timestamps: true },
+  {
+    timestamps: true
+  }
 );
 
-schema.index({ buildingId: 1, apartmentNumber: 1 }, { unique: true });
+residentSchema.index({ buildingId: 1, apartmentNumber: 1 });
+residentSchema.index({ stripeCustomerId: 1 }, { unique: true, sparse: true });
 
-export default model<ResidentDoc>('Resident', schema);
+export type ResidentDocument = HydratedDocument<InferSchemaType<typeof residentSchema>>;
+
+export const Resident = model<InferSchemaType<typeof residentSchema>>("Resident", residentSchema);

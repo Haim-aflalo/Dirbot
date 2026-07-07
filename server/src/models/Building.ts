@@ -1,32 +1,66 @@
-import { Schema, model, Types } from 'mongoose';
+import { Schema, model, type InferSchemaType, type HydratedDocument } from "mongoose";
+import { SUPPORTED_LANGUAGES } from "../types/domain";
 
-export interface BuildingDoc {
-  name: string;
-  address: string;
-  city: string;
-  vaadHeadId: Types.ObjectId;
-  monthlyFee: number;
-  plan: 'free' | 'basic' | 'pro';
-  whatsappGroupId?: string;
-  stripeCustomerId?: string;
-  locale: 'he' | 'fr' | 'en';
-  createdAt: Date;
-  updatedAt: Date;
-}
+const defaultLanguage = process.env.DEFAULT_LOCALE ?? "he";
+const defaultMonthlyFee = Number(process.env.MONTHLY_FEE_DEFAULT ?? "250");
+const defaultCity = process.env.DEFAULT_CITY ?? "Jerusalem";
 
-const schema = new Schema<BuildingDoc>(
+const buildingSchema = new Schema(
   {
-    name: { type: String, required: true, trim: true },
-    address: { type: String, required: true, trim: true },
-    city: { type: String, default: 'Jerusalem' },
-    vaadHeadId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
-    monthlyFee: { type: Number, required: true, min: 0 },
-    plan: { type: String, enum: ['free', 'basic', 'pro'], default: 'free' },
-    whatsappGroupId: { type: String },
-    stripeCustomerId: { type: String },
-    locale: { type: String, enum: ['he', 'fr', 'en'], default: 'he' }
+    name: {
+      type: String,
+      required: true,
+      trim: true
+    },
+    address: {
+      type: String,
+      required: true,
+      trim: true
+    },
+    city: {
+      type: String,
+      required: true,
+      trim: true,
+      default: defaultCity,
+      index: true
+    },
+    unitCount: {
+      type: Number,
+      required: true,
+      min: 1
+    },
+    defaultLanguage: {
+      type: String,
+      enum: SUPPORTED_LANGUAGES,
+      required: true,
+      default: defaultLanguage
+    },
+    monthlyFeeDefault: {
+      type: Number,
+      required: true,
+      min: 0,
+      default: Number.isFinite(defaultMonthlyFee) ? defaultMonthlyFee : 250
+    },
+    billingDayOfMonth: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: 28
+    },
+    adminId: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true
+    }
   },
-  { timestamps: true }
+  {
+    timestamps: true
+  }
 );
 
-export default model<BuildingDoc>('Building', schema);
+buildingSchema.index({ adminId: 1, city: 1 });
+
+export type BuildingDocument = HydratedDocument<InferSchemaType<typeof buildingSchema>>;
+
+export const Building = model<InferSchemaType<typeof buildingSchema>>("Building", buildingSchema);

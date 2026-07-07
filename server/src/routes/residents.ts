@@ -1,49 +1,143 @@
-import { Router } from 'express';
-import { z } from 'zod';
-import Resident from '../models/Resident';
+import { Router } from "express";
+import { z } from "zod";
+import { assertBuildingAccess, requireRoles } from "../middleware/auth";
+import { AppError } from "../middleware/errorHandler";
+import { Building } from "../models/Building";
+import { Resident } from "../models/Resident";
+import { normalizePhoneNumber } from "../services/phone";
+import { RESIDENT_STATUSES, SUPPORTED_LANGUAGES } from "../types/domain";
 
 const router = Router();
+const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i);
 
-const bodySchema = z.object({
-  buildingId: z.string(),
-  apartmentNumber: z.string(),
+const residentSchema = z.object({
   fullName: z.string().min(2),
   phone: z.string().min(8),
+  buildingId: objectIdSchema,
+  apartmentNumber: z.string().min(1),
+  language: z.enum(SUPPORTED_LANGUAGES),
+  status: z.enum(RESIDENT_STATUSES).optional(),
   email: z.string().email().optional(),
-  locale: z.enum(['he', 'fr', 'en']).default('he'),
+  notes: z.string().max(5000).optional()
 });
 
-router.get('/', async (req, res) => {
-  const { buildingId } = req.query;
-  const docs = await Resident.find(
-    buildingId ? { buildingId, active: true } : { active: true },
-  );
-  res.json(docs);
-});
+const residentUpdateSchema = residentSchema.partial();
 
-router.post('/', async (req, res) => {
-  const parsed = bodySchema.safeParse(req.body);
-  if (!parsed.success)
-    return res.status(400).json({ error: parsed.error.flatten() });
+router.use(requireRoles("super_admin", "admin"));
 
+router.get("/", async (req, res, next) => {
   try {
-    const doc = await Resident.create(parsed.data);
-    res.status(201).json(doc);
-  } catch (e: any) {
-    if (e?.code === 11000)
-      return res.status(409).json({ error: 'Duplicate resident' });
-    throw e;
+    const buildingIdParam =
+      typeof req.query.buildingId === "string" ? objectIdSchema.parse(req.query.buildingId) : undefined;
+
+    if (buildingIdParam) {
+      assertBuildingAccess(req, buildingIdParam);
+    }
+
+    const query =
+      req.user?.role === "super_admin"
+        ? buildingIdParam
+          ? { buildingId: buildingIdParam }
+          : {}
+        : buildingIdParam
+          ? { buildingId: buildingIdParam }
+          : { buildingId: { $in: req.user?.buildingIds ?? [] } };
+
+    const residents = await Resident.find(query).sort({ createdAt: -1 });
+
+    res.status(200).json({ success: true, data: { residents } });
+  } catch (error) {
+    next(error);
   }
 });
 
-router.delete('/:id', async (req, res) => {
-  const doc = await Resident.findByIdAndUpdate(
-    req.params.id,
-    { active: false },
-    { new: true },
-  );
-  if (!doc) return res.status(404).json({ error: 'Not found' });
-  res.json({ ok: true });
+router.post("/", async (req, res, next) => {
+  try {
+    const parsed = residentSchema.parse(req.body);
+    assertBuildingAccess(req, parsed.buildingId);
+
+    const building = await Building.findById(parsed.buildingId).select("_id");
+
+    if (!building) {
+      throw new AppError("Building not found", 404, "BUILDING_NOT_FOUND");
+    }
+
+    const resident = await Resident.create({
+      ...parsed,
+      phone: normalizePhoneNumber(parsed.phone),
+      status: parsed.status ?? "active"
+    });
+
+    res.status(201).json({ success: true, data: { resident } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/:id", async (req, res, next) => {
+  try {
+    const residentId = objectIdSchema.parse(req.params.id);
+    const resident = await Resident.findById(residentId);
+
+    if (!resident) {
+      throw new AppError("Resident not found", 404, "RESIDENT_NOT_FOUND");
+    }
+
+    assertBuildingAccess(req, resident.buildingId.toString());
+    res.status(200).json({ success: true, data: { resident } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.patch("/:id", async (req, res, next) => {
+  try {
+    const residentId = objectIdSchema.parse(req.params.id);
+    const parsed = residentUpdateSchema.parse(req.body);
+    const resident = await Resident.findById(residentId);
+
+    if (!resident) {
+      throw new AppError("Resident not found", 404, "RESIDENT_NOT_FOUND");
+    }
+
+    assertBuildingAccess(req, resident.buildingId.toString());
+
+    if (parsed.buildingId) {
+      assertBuildingAccess(req, parsed.buildingId);
+    }
+
+    if (parsed.phone) {
+      parsed.phone = normalizePhoneNumber(parsed.phone);
+    }
+
+    Object.assign(resident, parsed);
+    await resident.save();
+
+    res.status(200).json({ success: true, data: { resident } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete("/:id", async (req, res, next) => {
+  try {
+    const residentId = objectIdSchema.parse(req.params.id);
+    const resident = await Resident.findById(residentId);
+
+    if (!resident) {
+      throw new AppError("Resident not found", 404, "RESIDENT_NOT_FOUND");
+    }
+
+    assertBuildingAccess(req, resident.buildingId.toString());
+    await resident.deleteOne();
+
+    res.status(200).json({
+      success: true,
+      data: { message: "Resident deleted successfully" }
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 export default router;
